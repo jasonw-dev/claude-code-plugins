@@ -53,6 +53,17 @@ LINK_RE = re.compile(r"https://claude\.ai/code/session_\w+")
 # They are rebuilt on restore, so they must not be carried over verbatim.
 DROP_WITH_VALUE = {"--resume", "-r", "--session-id"}
 DROP_BARE = {"--continue", "-c", "--fork-session", "--remote-control"}
+# Flags that take no value: a bare word right after one of these is the prompt, not the flag's value.
+BOOLEAN_FLAGS = {
+    "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--verbose", "--ide",
+    "--chrome", "--no-chrome", "--print", "-p", "--strict-mcp-config", "--include-partial-messages",
+    "--replay-user-messages",
+}
+# Flags that take several values: every bare word up to the next flag belongs to them.
+VARIADIC_FLAGS = {
+    "--add-dir", "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
+    "--mcp-config", "--tools", "--betas",
+}
 
 
 def fail(message, code=1):
@@ -137,14 +148,29 @@ def live_sessions():
 
 
 def split_argv(argv):
-    """Return (remote_control_name, carried_flags) from a claude argv."""
+    """Return (remote_control_name, carried_flags) from a claude argv.
+
+    Positional arguments -- the prompt a session was started with -- are dropped:
+    carrying one over would send that prompt again on restore.
+    """
     rc_name = None
     flags = []
     args = argv[1:]
     i = 0
+    values = 0  # bare words the last kept flag may still take: 0, 1, or -1 for any number
     while i < len(args):
         a = args[i]
+        if a == "--":
+            break  # everything after is positional
+        if not a.startswith("-"):
+            if values:
+                flags.append(a)
+                if values > 0:
+                    values -= 1
+            i += 1
+            continue
         key = a.split("=", 1)[0]
+        values = 0
         if key == "--remote-control":
             if "=" in a:
                 rc_name = a.split("=", 1)[1]
@@ -155,6 +181,8 @@ def split_argv(argv):
             pass
         else:
             flags.append(a)
+            if "=" not in a:
+                values = -1 if a in VARIADIC_FLAGS else 0 if a in BOOLEAN_FLAGS else 1
         i += 1
     return rc_name, flags
 
